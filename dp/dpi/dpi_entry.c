@@ -117,14 +117,24 @@ uint16_t dpi_ep_get_app(dpi_packet_t *p)
 void dpi_ep_set_app(dpi_packet_t *p, uint16_t server, uint16_t application)
 {
     dpi_session_t *s = p->session;
+    bool is_ingress = FLAGS_TEST(s->flags, DPI_SESS_FLAG_INGRESS);
 
-    if (!FLAGS_TEST(s->flags, DPI_SESS_FLAG_INGRESS)) return;
+    /* Server identity (apache/nginx/jetty/...) labels what this endpoint
+     * hosts, so it is only meaningful on the ingress side. The application
+     * label (elasticsearch, couchbase, kafka, elastic_apm, ...) identifies
+     * the upstream service the session is talking to and is useful on both
+     * sides -- in particular when only the client pod is observed by NV
+     * (e.g. APM/ES server lives outside the mesh). */
+    if (!is_ingress) {
+        server = 0;
+        if (application == 0) return;
+    }
 
     io_app_t *app = ep_app_map_locate(p->ep, s->server.port, s->ip_proto);
     if (unlikely(app == NULL)) return;
 
-    DEBUG_LOG(DBG_SESSION, p, "port=%u server=%u application=%u\n",
-                              s->server.port, server, application);
+    DEBUG_LOG(DBG_SESSION, p, "port=%u server=%u application=%u ingress=%d\n",
+                              s->server.port, server, application, is_ingress);
 
     if (server != 0 && unlikely(app->server != server)) {
         app->server = server;

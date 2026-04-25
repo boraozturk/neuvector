@@ -491,6 +491,7 @@ var AppNameMap map[uint32]string = map[uint32]string{
 	C.DPI_APP_TNS:           "Oracle",
 	C.DPI_APP_TDS:           "MSSQL",
 	C.DPI_APP_GRPC:          "GRPC",
+	C.DPI_APP_ELASTIC_APM:   "ElasticAPM",
 }
 
 var appName2IDMap map[string]uint32

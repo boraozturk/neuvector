@@ -326,6 +326,44 @@ static int http_parse_request(http_ctx_t *ctx, uint8_t *ptr, int len)
         dpi_ep_set_app(ctx->p, 0, DPI_APP_WORDPRESS);
     }
 
+    /* Elastic APM Server intake / central-config endpoints. The intake paths
+     * are unambiguous (only apm-server publishes them); /config/v1/agents is
+     * also APM-specific. */
+    if (part[1].start) {
+        int plen = part[1].end - part[1].start;
+        if ((plen >= 17 && memcmp(part[1].start, "/intake/v2/events", 17) == 0) ||
+            (plen >= 21 && memcmp(part[1].start, "/intake/v2/rum/events", 21) == 0) ||
+            (plen >= 17 && memcmp(part[1].start, "/config/v1/agents", 17) == 0)) {
+            dpi_ep_set_app(ctx->p, 0, DPI_APP_ELASTIC_APM);
+        }
+    }
+
+    /* Elasticsearch REST API endpoints. Match well-known top-level paths;
+     * index-scoped variants (e.g. /myindex/_search) are caught by the
+     * X-elastic-product / Server / User-Agent matchers in http_parse_header. */
+    if (part[1].start) {
+        int plen = part[1].end - part[1].start;
+        uint8_t *p1 = part[1].start;
+        if ((plen >= 8  && memcmp(p1, "/_search",  8)  == 0) ||
+            (plen >= 6  && memcmp(p1, "/_bulk",    6)  == 0) ||
+            (plen >= 9  && memcmp(p1, "/_msearch", 9)  == 0) ||
+            (plen >= 6  && memcmp(p1, "/_mget",    6)  == 0) ||
+            (plen >= 7  && memcmp(p1, "/_count",   7)  == 0) ||
+            (plen >= 9  && memcmp(p1, "/_cluster", 9)  == 0) ||
+            (plen >= 5  && memcmp(p1, "/_cat",     5)  == 0) ||
+            (plen >= 7  && memcmp(p1, "/_nodes",   7)  == 0) ||
+            (plen >= 9  && memcmp(p1, "/_aliases", 9)  == 0) ||
+            (plen >= 9  && memcmp(p1, "/_mapping", 9)  == 0) ||
+            (plen >= 10 && memcmp(p1, "/_template",10) == 0) ||
+            (plen >= 9  && memcmp(p1, "/_ingest",  8)  == 0) ||
+            (plen >= 5  && memcmp(p1, "/_ilm",     5)  == 0) ||
+            (plen >= 4  && memcmp(p1, "/_ml",      4)  == 0) ||
+            (plen >= 10 && memcmp(p1, "/_security",10) == 0) ||
+            (plen >= 10 && memcmp(p1, "/_snapshot",10) == 0)) {
+            dpi_ep_set_app(ctx->p, 0, DPI_APP_ELASTICSEARCH);
+        }
+    }
+
     // check couchbase
     /* If server side ep is already marked as couchbase, ep's applicaiton should be already assigned.
     if ((ctx->p->ep->couchbase_svr && (ctx->p->session->flags & DPI_SESS_FLAG_INGRESS)) &&
@@ -681,6 +719,9 @@ static int http_header_server_token(void *param, uint8_t *ptr, int len, int toke
     } else if (len >= 7 && strncasecmp((char *)ptr, "couchdb", 7) == 0) {
         dpi_ep_set_app(p, 0, DPI_APP_COUCHDB);
         DEBUG_LOG(DBG_PARSER, p, "http: couchdb server\n");
+    } else if (len >= 13 && strncasecmp((char *)ptr, "elasticsearch", 13) == 0) {
+        dpi_ep_set_app(p, 0, DPI_APP_ELASTICSEARCH);
+        DEBUG_LOG(DBG_PARSER, p, "http: elasticsearch server\n");
     }
 
     dpi_ep_set_server_ver(p, (char *)ptr, len);
@@ -693,6 +734,35 @@ static void http_header_server(http_ctx_t *ctx, uint8_t *ptr, int len)
     DEBUG_LOG_FUNC_ENTRY(DBG_PARSER, ctx->p);
 
     consume_tokens(ptr, len, http_header_server_token, ctx);
+}
+
+/* Match well-known Elastic APM agent User-Agent prefixes:
+ *   "elasticapm-<lang>/<ver>"  - older agents (Go, Python, Ruby, ...)
+ *   "elastic-apm-<lang>/<ver>" - newer agents (Node.js, Java, .NET)
+ *   "apm-agent-<lang>/<ver>"   - some legacy agents
+ *   "apm-server/<ver>"         - server-to-server (APM forwarders)
+ */
+static void http_header_user_agent(http_ctx_t *ctx, uint8_t *ptr, int len)
+{
+    while (len > 0 && (*ptr == ' ' || *ptr == '\t')) { ptr++; len--; }
+    if ((len >= 11 && strncasecmp((char *)ptr, "elasticapm-", 11) == 0) ||
+        (len >= 12 && strncasecmp((char *)ptr, "elastic-apm-", 12) == 0) ||
+        (len >= 10 && strncasecmp((char *)ptr, "apm-agent-",  10) == 0) ||
+        (len >= 11 && strncasecmp((char *)ptr, "apm-server/", 11) == 0)) {
+        dpi_ep_set_app(ctx->p, 0, DPI_APP_ELASTIC_APM);
+        DEBUG_LOG(DBG_PARSER, ctx->p, "http: elastic apm user-agent\n");
+    }
+    /* Elasticsearch official client User-Agent prefixes:
+     *   elasticsearch-{lang}/<ver>     - older Python/PHP/Ruby/Perl clients
+     *   elasticsearch-js/<ver>         - JS client
+     *   elastic-transport-{lang}/<ver> - newer transport-layer clients
+     *   Elastic-{Lang}/<ver>           - .NET / Go (capitalised) */
+    else if ((len >= 14 && strncasecmp((char *)ptr, "elasticsearch-",    14) == 0) ||
+             (len >= 17 && strncasecmp((char *)ptr, "elastic-transport-", 17) == 0) ||
+             (len >= 8  && strncasecmp((char *)ptr, "Elastic-",           8) == 0)) {
+        dpi_ep_set_app(ctx->p, 0, DPI_APP_ELASTICSEARCH);
+        DEBUG_LOG(DBG_PARSER, ctx->p, "http: elasticsearch user-agent\n");
+    }
 }
 
 static int http_parse_header(http_ctx_t *ctx, uint8_t *ptr, int len, bool *done)
@@ -739,6 +809,18 @@ static int http_parse_header(http_ctx_t *ctx, uint8_t *ptr, int len, bool *done)
         } else
         if (shift > 18 && strncasecmp((char *)ptr, "X-Etcd-Cluster-Id:", 18) == 0) {
             dpi_ep_set_app(ctx->p, 0, DPI_APP_ETCD);
+        } else
+        if (shift > 18 && strncasecmp((char *)ptr, "X-Elastic-Product:", 18) == 0) {
+            /* Elasticsearch 7.13+ stamps every response with this header. */
+            uint8_t *v = ptr + 18;
+            int vlen = shift - eols - 18;
+            while (vlen > 0 && (*v == ' ' || *v == '\t')) { v++; vlen--; }
+            if (vlen >= 13 && strncasecmp((char *)v, "Elasticsearch", 13) == 0) {
+                dpi_ep_set_app(ctx->p, 0, DPI_APP_ELASTICSEARCH);
+            }
+        } else
+        if (shift > 11 && strncasecmp((char *)ptr, "User-Agent:", 11) == 0) {
+            http_header_user_agent(ctx, ptr + 11, shift - eols - 11);
         } else
         if (shift > 17 && strncasecmp((char *)ptr, "X-Forwarded-Port:", 17) == 0) {
             http_header_xforwarded_port(ctx, ptr + 17, shift - eols - 17);
@@ -1162,6 +1244,85 @@ static void http_new_session(dpi_packet_t *p)
     dpi_hire_parser(p);
 }
 
+/* Best-effort HTTP/1.x request or response line detection at the start of a
+ * packet. Used to attach the HTTP parser to mid-stream sessions (TCP handshake
+ * happened before NV started observing the flow), e.g. long-lived
+ * keep-alive connections from APM/log shippers/Elasticsearch clients. */
+static bool http_request_or_response_line_present(const uint8_t *ptr, int len)
+{
+    if (len < 9) return false;
+
+    /* Response line: "HTTP/1.x SP" */
+    if (memcmp(ptr, "HTTP/1.", 7) == 0 &&
+        (ptr[7] == '0' || ptr[7] == '1') &&
+        ptr[8] == ' ') {
+        return true;
+    }
+
+    /* Request line: <METHOD> SP <target> SP "HTTP/1.x" CR/LF */
+    static const struct { const char *m; int len; } methods[] = {
+        {"GET ", 4}, {"POST ", 5}, {"PUT ", 4}, {"HEAD ", 5},
+        {"DELETE ", 7}, {"OPTIONS ", 8}, {"PATCH ", 6},
+        {"CONNECT ", 8}, {"TRACE ", 6},
+    };
+    int mlen = 0;
+    for (size_t i = 0; i < sizeof(methods) / sizeof(methods[0]); i++) {
+        if (len > methods[i].len &&
+            memcmp(ptr, methods[i].m, methods[i].len) == 0) {
+            mlen = methods[i].len;
+            break;
+        }
+    }
+    if (mlen == 0) return false;
+
+    /* request-target: '/', '*' (OPTIONS *), or absolute URI scheme letter */
+    if (ptr[mlen] != '/' && ptr[mlen] != '*' && !isalpha(ptr[mlen])) {
+        return false;
+    }
+
+    /* Within a sane request-line window, find " HTTP/1.x" before any CR/LF. */
+    int scan_max = (len - 9 < 4096) ? len - 9 : 4096;
+    for (int k = mlen + 1; k < scan_max; k++) {
+        if (ptr[k] == '\r' || ptr[k] == '\n') {
+            return false;
+        }
+        if (ptr[k] == ' ' &&
+            memcmp(ptr + k + 1, "HTTP/1.", 7) == 0 &&
+            (ptr[k + 8] == '0' || ptr[k + 8] == '1')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void http_midstream(dpi_packet_t *p)
+{
+    uint8_t *ptr = dpi_pkt_ptr(p);
+    int len = (int)dpi_pkt_len(p);
+
+    if (!http_request_or_response_line_present(ptr, len)) {
+        return;
+    }
+
+    DEBUG_LOG(DBG_PARSER, p, "HTTP midstream: request/response line detected\n");
+    dpi_finalize_parser(p);
+
+    /* Drive the same packet through the regular parser so request-target,
+     * User-Agent and other header-based app overrides (Elastic APM, etcd,
+     * WordPress, ...) still fire on the first observed message. */
+    http_parser(p);
+}
+
+static void http_new_mid_sess(dpi_packet_t *p)
+{
+    /* Hire on common HTTP ports plus any high port; the real verdict is
+     * deferred to http_midstream's signature check. */
+    uint16_t port = p->session->server.port;
+    if (port == 80 || port == 8080 || port >= 1024) {
+        dpi_hire_parser(p);
+    }
+}
+
 static void http_delete_data(void *data)
 {
     free(((http_data_t *)data)->body_buffer);
@@ -1169,12 +1330,14 @@ static void http_delete_data(void *data)
 }
 
 static dpi_parser_t dpi_parser_http = {
-    .new_session = http_new_session,
-    .delete_data = http_delete_data,
-    .parser = http_parser,
-    .name = "http",
-    .ip_proto = IPPROTO_TCP,
-    .type = DPI_PARSER_HTTP,
+    .new_session  = http_new_session,
+    .new_mid_sess = http_new_mid_sess,
+    .midstream    = http_midstream,
+    .delete_data  = http_delete_data,
+    .parser       = http_parser,
+    .name         = "http",
+    .ip_proto     = IPPROTO_TCP,
+    .type         = DPI_PARSER_HTTP,
 };
 
 dpi_parser_t *dpi_http_tcp_parser(void)

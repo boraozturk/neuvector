@@ -490,7 +490,7 @@ static dpi_dlp_context_status_t app_dlp_context_status[] = {
 [DPI_APP_WORDPRESS - DPI_APP_PROTO_MARK] = {1, 1, 1,},
 [DPI_APP_ACTIVEMQ - DPI_APP_PROTO_MARK] = {0, 0, 0,},
 [DPI_APP_COUCHDB - DPI_APP_PROTO_MARK] = {1, 1, 1,},
-[DPI_APP_ELASTICSEARCH - DPI_APP_PROTO_MARK] = {0, 0, 0,},
+[DPI_APP_ELASTICSEARCH - DPI_APP_PROTO_MARK] = {1, 1, 1,},
 [DPI_APP_MEMCACHED - DPI_APP_PROTO_MARK] = {0, 0, 0,},
 [DPI_APP_RABBITMQ - DPI_APP_PROTO_MARK] = {0, 0, 0,},
 [DPI_APP_RADIUS - DPI_APP_PROTO_MARK] = {0, 0, 0,},
@@ -507,6 +507,7 @@ static dpi_dlp_context_status_t app_dlp_context_status[] = {
 [DPI_APP_TNS - DPI_APP_PROTO_MARK] = {0, 0, 0,},
 [DPI_APP_TDS - DPI_APP_PROTO_MARK] = {0, 0, 0,},
 [DPI_APP_GRPC - DPI_APP_PROTO_MARK] = {0, 0, 0,},
+[DPI_APP_ELASTIC_APM - DPI_APP_PROTO_MARK] = {1, 1, 1,},
 };
 
 static bool dpi_support_dlp_context (dpi_packet_t *p, dpi_sig_context_class_t c)

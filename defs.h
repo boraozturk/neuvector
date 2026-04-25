@@ -77,7 +77,8 @@
 #define DPI_APP_TNS                   2026
 #define DPI_APP_TDS                   2027
 #define DPI_APP_GRPC                  2028
-#define DPI_APP_MAX                   2029
+#define DPI_APP_ELASTIC_APM           2029
+#define DPI_APP_MAX                   2030
 
 #define DPI_APP_UNKNOWN               0
 #define DPI_APP_NOT_CHECKED           1    //just for report purpose
