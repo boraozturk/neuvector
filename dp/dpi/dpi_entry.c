@@ -144,6 +144,19 @@ void dpi_ep_set_app(dpi_packet_t *p, uint16_t server, uint16_t application)
         app->application = application;
         uatomic_set(&p->ep->app_updated, 1);
     }
+
+    /* Propagate the protocol-level application label to the current session
+     * so connection reports (and therefore learned Network Rules) carry the
+     * detected app. Without this, HTTP-over-app detections (Elasticsearch,
+     * Elastic APM, Couchbase, etcd, WordPress, ...) only land in the port
+     * app_map and are missed by getAppFromWorkloadIPPort() in the controller
+     * whenever the server-side workload is unmanaged (i.e. lives outside
+     * the NV mesh). Base apps (HTTP/SSL/...) and protocol parsers that own
+     * the session (Kafka, MySQL, ...) already populate s->app/s->base_app
+     * via dpi_finalize_parser; we only fill in the protocol slot here. */
+    if (application >= DPI_APP_PROTO_MARK && s->app != application) {
+        s->app = application;
+    }
 }
 
 void dpi_ep_set_server_ver(dpi_packet_t *p, char *ver, int len)
